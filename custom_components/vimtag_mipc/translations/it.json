@@ -181,6 +181,12 @@
   "exceptions": {
     "camera_not_found": {
       "message": "Nessuna telecamera Vimtag caricata con questo ID dispositivo."
+    },
+    "read_failed": {
+      "message": "Impossibile leggere dalla telecamera le impostazioni attuali ({section}): nessuna modifica inviata. Riprova tra poco."
+    },
+    "write_failed": {
+      "message": "La telecamera non ha accettato l'impostazione: {error}"
     }
   }
 }

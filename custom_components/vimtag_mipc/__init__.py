@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import logging
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, Platform
@@ -22,8 +21,6 @@ import voluptuous as vol
 from .client import VimtagAuthError, VimtagClient, VimtagError
 from .const import CONF_DEVICE_ID, DOMAIN
 from .coordinator import VimtagCoordinator
-
-_LOGGER = logging.getLogger(__name__)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -70,16 +67,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: VimtagConfigEntry) -> bo
     except VimtagError as err:
         raise ConfigEntryNotReady(str(err)) from err
 
-    coordinator = VimtagCoordinator(hass, client)
+    coordinator = VimtagCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = VimtagData(client, coordinator)
-    try:
-        # telecamera appena aggiunta: se la sensibilità suono è > 0 la sorgente
-        # "sound" deve essere nell'allarme, altrimenti il sensore Suono non scatta
-        if await coordinator.async_sync_sound_source():
-            await coordinator.async_refresh()
-    except VimtagError as err:
-        _LOGGER.debug("Allineamento suono non riuscito: %s", err)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_create_background_task(

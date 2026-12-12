@@ -7,11 +7,9 @@ from typing import Any
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import VimtagConfigEntry
-from .client import VimtagError
 from .entity import VimtagEntity
 
 
@@ -37,17 +35,10 @@ class _Base(VimtagEntity, SwitchEntity):
         raise NotImplementedError
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        await self._run(True)
+        await self._apply(True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        await self._run(False)
-
-    async def _run(self, on: bool) -> None:
-        try:
-            await self._apply(on)
-        except VimtagError as err:
-            raise HomeAssistantError(f"Impostazione non accettata: {err}") from err
-        await self.coordinator.async_refresh()
+        await self._apply(False)
 
 
 class VimtagFlip(_Base):
@@ -59,11 +50,9 @@ class VimtagFlip(_Base):
         return bool(info.get("flip")) if "flip" in info else None
 
     async def _apply(self, on: bool) -> None:
-        info = self.section("misc").get("info") or {}
-        await self.coordinator.client.async_request(
-            "ccm_misc_set",
-            {"info": {"flip": 1 if on else 0, "power_freq": info.get("power_freq", 1)}},
-        )
+        info = await self.async_read_current("misc", "info")
+        info["flip"] = 1 if on else 0
+        await self.async_write("ccm_misc_set", {"info": info})
 
 
 class VimtagOsdTime(_Base):
@@ -78,24 +67,12 @@ class VimtagOsdTime(_Base):
         return bool(date.get("date_enable") or date.get("time_enable"))
 
     async def _apply(self, on: bool) -> None:
-        osd = self.section("osd").get("osd") or {}
-        date = osd.get("date") or {}
-        await self.coordinator.client.async_request(
-            "ccm_osd_set",
-            {
-                "osd": {
-                    "text": osd.get("text", ""),
-                    "text_enable": osd.get("text_enable", 0),
-                    "week": osd.get("week", 1),
-                    "date": {
-                        "format": date.get("format", "YYYY-MM-DD"),
-                        "date_enable": 1 if on else 0,
-                        "enable_12h": date.get("enable_12h", 0),
-                        "time_enable": 1 if on else 0,
-                    },
-                }
-            },
-        )
+        osd = await self.async_read_current("osd", "osd")
+        if not isinstance(osd.get("date"), dict):
+            raise self._read_failed("osd")
+        osd["date"]["date_enable"] = 1 if on else 0
+        osd["date"]["time_enable"] = 1 if on else 0
+        await self.async_write("ccm_osd_set", {"osd": osd})
 
 
 class VimtagAlarm(_Base):
@@ -110,21 +87,16 @@ class VimtagAlarm(_Base):
         return bool(data.get("enable")) if "enable" in data else None
 
     async def _apply(self, on: bool) -> None:
-        data = self.section("alert_action")
-        actions = data.get("actions") or [
-            {
-                "token": "motion_alert",
-                "enable": 1,
-                "name": "motion_alert",
-                "srcs": [{"devs": ["motion"]}],
-                "io_out_enable": 1,
-                "snapshot_enable": 1,
-                "record_enable": 1,
-                "snapshot_interval": 0,
-                "pre_record_time": 3,
-                "io_alert_time": 0,
-            }
-        ]
-        await self.coordinator.client.async_request(
-            "ccm_alert_action_set", {"enable": 1 if on else 0, "actions": actions}
-        )
+        data = await self.async_read_current("alert_action")
+        if not data.get("actions"):
+            raise self._read_failed("alert_action")
+        body = {
+            "enable": 1 if on else 0,
+            "actions": [
+                {k: v for k, v in action.items() if k != "ret"}
+                for action in data["actions"]
+            ],
+        }
+        if data.get("sch"):
+            body["sch"] = data["sch"]
+        await self.async_write("ccm_alert_action_set", body)

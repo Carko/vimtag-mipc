@@ -13,7 +13,8 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import VimtagConfigEntry
-from .client import VimtagClient, VimtagError
+from .client import VimtagError
+from .const import DOMAIN
 from .entity import VimtagEntity
 
 
@@ -30,62 +31,39 @@ def _mic_conf(data: dict[str, Any]) -> dict[str, Any]:
     return confs[0] if confs else {}
 
 
-async def _set_alert(client: VimtagClient, data: dict[str, Any], field: str, value: int) -> None:
-    # la telecamera azzera i campi non inviati (es. audio_level): si rimanda
-    # tutta la configurazione letta, cambiando solo il campo richiesto
-    body = {
-        "io_in_mode": "Open",
-        "io_out_mode": "Open",
-        "motion_level": 90,
-        "motion_level_night": 90,
-        **_alert_conf(data),
-    }
-    body[field] = value
-    await client.async_request("ccm_alert_dev_set", {"conf": body})
+# Ogni scrittura parte dalla configurazione letta in quel momento dalla
+# telecamera (che azzera i campi non inviati) e cambia solo il valore scelto.
 
 
-async def _set_img(client: VimtagClient, data: dict[str, Any], field: str, value: int) -> None:
-    conf = _img_conf(data)
-    body = {
-        "brightness": 50,
-        "contrast": 60,
-        "color_saturation": 70,
-        "sharpness": 6,
-        **conf,
-        "mode": conf.get("mode") or "auto",
-    }
-    body[field] = value
-    await client.async_request("ccm_img_set", {"token": "vs0", "conf": body})
+async def _set_alert(entity: VimtagEntity, field: str, value: int) -> tuple[str, dict]:
+    conf = await entity.async_read_current("alert_dev", "conf")
+    conf[field] = value
+    return "ccm_alert_dev_set", {"conf": conf}
 
 
-async def _set_speaker(client: VimtagClient, data: dict[str, Any], _f: str, value: int) -> None:
-    await client.async_request(
-        "ccm_speaker_set",
-        {"conf": {"token": "ao0", "level": value}, "force_persistence": 1},
-    )
+async def _set_img(entity: VimtagEntity, field: str, value: int) -> tuple[str, dict]:
+    conf = await entity.async_read_current("img", "conf")
+    conf[field] = value
+    return "ccm_img_set", {"token": "vs0", "conf": conf}
 
 
-async def _set_mic(client: VimtagClient, data: dict[str, Any], _f: str, value: int) -> None:
-    conf = _mic_conf(data)
-    await client.async_request(
-        "ccm_mic_set",
-        {
-            "conf": {
-                "entity": conf.get("entity") or {},
-                "token": conf.get("token", "dev3"),
-                "silent": conf.get("silent", 0),
-                "level": value,
-            },
-            "force_persistence": 1,
-        },
-    )
+async def _set_speaker(entity: VimtagEntity, field: str, value: int) -> tuple[str, dict]:
+    conf = await entity.async_read_current("speaker", "conf")
+    conf[field] = value
+    return "ccm_speaker_set", {"conf": conf, "force_persistence": 1}
+
+
+async def _set_mic(entity: VimtagEntity, field: str, value: int) -> tuple[str, dict]:
+    conf = await entity.async_read_current("mic", "conf", 0)
+    conf[field] = value
+    return "ccm_mic_set", {"conf": conf, "force_persistence": 1}
 
 
 @dataclass(frozen=True, kw_only=True)
 class VimtagNumberDescription(NumberEntityDescription):
     field: str
     read: Callable[[dict[str, Any]], Any]
-    write: Callable[[VimtagClient, dict[str, Any], str, int], Awaitable[None]]
+    write: Callable[[VimtagEntity, str, int], Awaitable[tuple[str, dict]]]
 
 
 NUMBERS = (
@@ -165,13 +143,18 @@ class VimtagNumber(VimtagEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         desc = self.entity_description
-        try:
-            await desc.write(
-                self.coordinator.client, self.coordinator.data or {}, desc.field, int(value)
-            )
-            if desc.field == "audio_level":
-                # con 0 il suono si spegne del tutto, sopra si riattiva nell'allarme
-                await self.coordinator.async_sync_sound_source(int(value))
-        except VimtagError as err:
-            raise HomeAssistantError(f"Impostazione non accettata: {err}") from err
-        await self.coordinator.async_refresh()
+        msg_type, body = await desc.write(self, desc.field, int(value))
+        await self.async_write(msg_type, body)
+        if desc.field == "audio_level":
+            # scelta dell'utente: con 0 il suono si toglie dalle sorgenti
+            # dell'allarme, sopra 0 si aggiunge
+            try:
+                changed = await self.coordinator.async_sync_sound_source(int(value))
+            except VimtagError as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="write_failed",
+                    translation_placeholders={"error": str(err)},
+                ) from err
+            if changed:
+                await self.coordinator.async_refresh()

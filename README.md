@@ -26,11 +26,12 @@ Telecamere la cui pagina web (`http://IP-della-telecamera/`) è l'interfaccia **
 
 Hai provato un altro modello? Apri una segnalazione con modello e firmware.
 
-## Installazione (HACS)
+## Installazione (HACS / Marketplace)
 
-1. HACS → menu ⋮ → **Repository personalizzati** → aggiungi `https://github.com/Elleukappa/vimtag-mipc`, categoria **Integrazione**.
-2. Cerca **Vimtag / MIPC Camera** e installa.
-3. Riavvia Home Assistant.
+1. Apri **HACS** (in Home Assistant 2026.11 e successivi si chiama **Marketplace**), cerca **Vimtag / MIPC Camera** e installa.
+2. Riavvia Home Assistant.
+
+Se la ricerca non la trova ancora: menu ⋮ → **Repository personalizzati** → aggiungi `https://github.com/Elleukappa/vimtag-mipc`, categoria **Integrazione**, poi installa come sopra.
 
 Installazione manuale: copia `custom_components/vimtag_mipc` nella cartella `config/custom_components/` e riavvia.
 
@@ -41,14 +42,15 @@ Installazione manuale: copia `custom_components/vimtag_mipc` nella cartella `con
 - L'integrazione cerca le telecamere nella rete di Home Assistant e mostra quelle non ancora configurate: scegline una, dalle un nome e inserisci la **password della sua pagina web**.
 - Se non viene trovata (per esempio è in un'altra rete), scegli **Inserisci un indirizzo a mano** e scrivi indirizzo IP e password: l'ID dispositivo viene letto in automatico.
 - Se la telecamera cambia indirizzo IP: menu ⋮ della voce → **Riconfigura**. Consiglio: riserva un indirizzo fisso a ogni telecamera nel router (DHCP).
-- Se cambi la password della telecamera, Home Assistant te la richiede da solo.
+- Se cambi la password della telecamera, Home Assistant smette di collegarsi e te la richiede da solo (notifica *Riautenticazione*).
 
 **Opzioni** (pulsante *Configura*): fotogrammi al secondo della vista a immagini e per quanti secondi *Movimento*/*Suono* restano accesi dopo l'evento.
 
 ## Movimento e suono
 
 - La telecamera rileva movimento e suono **solo con l'interruttore _Allarme_ acceso**: lascialo acceso.
-- **Sensibilità suono**: con un valore maggiore di 0 l'integrazione aggiunge il suono alle sorgenti dell'allarme della telecamera; con 0 lo toglie e il sensore *Suono* non scatta più.
+- **Sensibilità suono**: quando la cambi, con un valore maggiore di 0 l'integrazione aggiunge il suono alle sorgenti dell'allarme della telecamera; con 0 lo toglie e il sensore *Suono* non scatta più. L'integrazione non tocca l'allarme in nessun altro momento: se *Suono* non scatta mai, sposta una volta la sensibilità.
+- Ogni modifica delle impostazioni rilegge prima la configurazione della telecamera e rimanda solo quella, cambiando il valore scelto: se la lettura non riesce, non viene scritto niente e compare un errore.
 - La telecamera manda lo stesso avviso per movimento e rumore: l'integrazione considera **suono** un avviso che arriva senza movimento in corso. Un rumore durante un movimento viene quindi contato come movimento.
 - Ogni evento genera anche l'evento Home Assistant `vimtag_mipc_event` (con `device_id`, `type`, `code`, `motion`, `alert`, `source`), utile nelle automazioni.
 

@@ -7,11 +7,13 @@ from datetime import timedelta
 import logging
 from typing import Any
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .client import VimtagClient, VimtagError, dev_info_props
+from .client import VimtagAuthError, VimtagClient, VimtagError, dev_info_props
 from .const import DOMAIN, EVENT_TYPE, signal_event
 
 _LOGGER = logging.getLogger(__name__)
@@ -33,10 +35,13 @@ _QUERIES: dict[str, tuple[str, dict[str, Any] | None]] = {
 class VimtagCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Stato della telecamera aggiornato ogni minuto."""
 
-    def __init__(self, hass: HomeAssistant, client: VimtagClient) -> None:
+    def __init__(
+        self, hass: HomeAssistant, entry: ConfigEntry, client: VimtagClient
+    ) -> None:
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=entry,
             name=f"{DOMAIN}_{client.device_id}",
             update_interval=timedelta(seconds=60),
         )
@@ -49,6 +54,9 @@ class VimtagCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for key, (msg_type, body) in _QUERIES.items():
             try:
                 data[key] = await self.client.async_request(msg_type, body)
+            except VimtagAuthError as err:
+                # password cambiata: Home Assistant chiede quella nuova
+                raise ConfigEntryAuthFailed(str(err)) from err
             except VimtagError as err:
                 errors += 1
                 _LOGGER.debug("%s non disponibile: %s", msg_type, err)
@@ -67,21 +75,23 @@ class VimtagCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         return data
 
-    async def async_sync_sound_source(self, audio_level: int | None = None) -> bool:
-        """Allinea l'allarme alla sensibilità del suono.
+    async def async_read_section(self, key: str) -> dict[str, Any]:
+        """Legge adesso dalla telecamera una sezione delle impostazioni."""
+        msg_type, body = _QUERIES[key]
+        return await self.client.async_request(msg_type, body)
+
+    async def async_sync_sound_source(self, audio_level: int) -> bool:
+        """Allinea l'allarme alla sensibilità del suono scelta dall'utente.
 
         La telecamera segnala i rumori solo se "sound" è fra le sorgenti
         dell'azione ``motion_alert``: si aggiunge con sensibilità > 0 e si
-        toglie con 0. Restituisce True se la configurazione è cambiata.
+        toglie con 0. Si chiama solo quando l'utente cambia la sensibilità.
+        Restituisce True se la configurazione è cambiata.
         """
-        data = self.data or {}
-        if audio_level is None:
-            conf = (data.get("alert_dev") or {}).get("conf") or {}
-            if "audio_level" not in conf:
-                return False
-            audio_level = int(conf["audio_level"])
-        alert_action = data.get("alert_action") or {}
+        alert_action = await self.async_read_section("alert_action")
         actions = alert_action.get("actions") or []
+        if "enable" not in alert_action or not actions:
+            raise VimtagError("configurazione dell'allarme non letta")
         wanted = audio_level > 0
         changed = False
         new_actions = []
@@ -90,7 +100,7 @@ class VimtagCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if action.get("token") == "motion_alert":
                 devs = [
                     dev for src in action.get("srcs") or [] for dev in src.get("devs") or []
-                ] or ["motion"]
+                ]
                 if wanted and "sound" not in devs:
                     devs.append("sound")
                     changed = True
@@ -102,7 +112,7 @@ class VimtagCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not changed:
             return False
         body: dict[str, Any] = {
-            "enable": alert_action.get("enable", 1),
+            "enable": alert_action["enable"],
             "actions": new_actions,
         }
         if alert_action.get("sch"):
@@ -172,6 +182,13 @@ class VimtagCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         self._handle_item(item)
             except asyncio.CancelledError:
                 raise
+            except VimtagAuthError as err:
+                # niente altri tentativi: dopo la nuova password l'integrazione
+                # si ricarica e l'ascolto riparte
+                _LOGGER.debug("Ascolto eventi fermato, password rifiutata: %s", err)
+                if self.config_entry is not None:
+                    self.config_entry.async_start_reauth(self.hass)
+                return
             except VimtagError as err:
                 _LOGGER.debug("Ascolto eventi interrotto: %s (riprovo tra 15 s)", err)
             except Exception:  # noqa: BLE001 - il ciclo non deve morire

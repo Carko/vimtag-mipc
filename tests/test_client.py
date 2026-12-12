@@ -103,3 +103,42 @@ def test_probe_rejects_other_devices() -> None:
         assert await client.async_probe(session, host) is None
 
     asyncio.run(_with_fake_camera(router, check))
+
+
+def test_rejected_password_stops_further_logins() -> None:
+    """Dopo una password rifiutata il client non riprova più ad accedere."""
+    calls: list[str] = []
+
+    async def fake_call(msg_type, params):
+        calls.append(msg_type)
+        if msg_type == "cacs_dh_req":
+            return {"key_b2a": "12345", "lid": 1}
+        if msg_type == "cacs_login_req":
+            return {"ret": {"reason": "accounts.pass.invalid"}}
+        if msg_type == "mmq_create":
+            return {"qid": "q1"}
+        raise AssertionError(msg_type)
+
+    async def check() -> None:
+        async with aiohttp.ClientSession() as session:
+            cam = client.VimtagClient(session, "127.0.0.1", "1abcdef", "wrong")
+            cam._call = fake_call
+            for _ in range(3):
+                try:
+                    await cam.async_request("ccm_img_get", {"token": "vs0"})
+                except client.VimtagAuthError:
+                    pass
+                else:
+                    raise AssertionError("VimtagAuthError attesa")
+            try:
+                await cam.async_events_open()
+            except client.VimtagAuthError:
+                pass
+            else:
+                raise AssertionError("VimtagAuthError attesa")
+
+    asyncio.run(check())
+    # un solo scambio chiavi + login; le richieste successive non contattano
+    # la telecamera per accedere (mmq_create della coda eventi non è un login)
+    assert calls.count("cacs_login_req") == 1
+    assert calls.count("cacs_dh_req") == 1

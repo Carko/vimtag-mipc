@@ -181,6 +181,12 @@
   "exceptions": {
     "camera_not_found": {
       "message": "No loaded Vimtag camera with this device ID."
+    },
+    "read_failed": {
+      "message": "Could not read the current settings ({section}) from the camera: nothing was changed. Try again shortly."
+    },
+    "write_failed": {
+      "message": "The camera did not accept the setting: {error}"
     }
   }
 }

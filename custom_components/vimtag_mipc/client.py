@@ -289,6 +289,9 @@ class VimtagClient:
         self._seq = 0
         self._handle = secrets.randbelow(900000) + 100000
         self._lock = asyncio.Lock()
+        # password rifiutata: niente altri tentativi di login fino al
+        # ricaricamento (la riautenticazione crea un client nuovo)
+        self._auth_error: str | None = None
         # cresce a ogni nuovo login: l'ascolto eventi si riapre quando cambia
         self.session_generation = 0
 
@@ -323,6 +326,8 @@ class VimtagClient:
             await self._login_locked()
 
     async def _login_locked(self) -> None:
+        if self._auth_error is not None:
+            raise VimtagAuthError(self._auth_error)
         private = secrets.randbits(64) | 1
         public = pow(DH_GENERATOR, private, DH_PRIME)
         dh = await self._call(
@@ -356,6 +361,7 @@ class VimtagClient:
         reason = _result_reason(login)
         if reason:
             if "pass" in reason or "user" in reason:
+                self._auth_error = reason
                 raise VimtagAuthError(reason)
             raise VimtagError(f"Login rifiutato: {reason}")
         self._sid = login.get("sid")
