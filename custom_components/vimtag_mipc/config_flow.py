@@ -83,11 +83,16 @@ class VimtagConfigFlow(ConfigFlow, domain=DOMAIN):
         client = VimtagClient(async_get_clientsession(self.hass), host, device_id, password)
         try:
             await client.login()
-            await client.async_get_snapshot()
         except VimtagAuthError:
             return "invalid_auth"
         except VimtagError:
             return "cannot_connect"
+        try:
+            await client.async_get_snapshot()
+        except VimtagError as err:
+            # alcune telecamere (es. babytone f300 v5.4.x) rispondono a
+            # ccm_pic_get con un payload vuoto: il resto funziona comunque
+            _LOGGER.warning("Snapshot non disponibile su %s: %s", host, err)
         return None
 
     async def _create(

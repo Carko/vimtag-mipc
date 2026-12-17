@@ -42,7 +42,7 @@
     },
     "error": {
       "invalid_auth": "Invalid password.",
-      "cannot_connect": "Cannot connect to the camera or get an image.",
+      "cannot_connect": "Cannot connect to the camera.",
       "not_found": "No Vimtag / MIPC camera answers at this address.",
       "wrong_camera": "A different camera answers at this address."
     },
