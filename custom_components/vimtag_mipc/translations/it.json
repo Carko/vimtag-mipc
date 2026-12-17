@@ -58,7 +58,8 @@
         "title": "Opzioni telecamera",
         "data": {
           "fps": "Fotogrammi al secondo (vista a immagini)",
-          "motion_off_delay": "Secondi in cui 'Movimento' resta acceso dopo la fine del movimento"
+          "motion_off_delay": "Secondi in cui 'Movimento' resta acceso dopo la fine del movimento",
+          "stream_proto": "Protocollo del video dal vivo (RTMP o RTSP)"
         }
       }
     }
